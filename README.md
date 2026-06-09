@@ -1,6 +1,6 @@
 # Claude Code Web UI
 
-A browser-based web interface for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Uses the Claude Agent SDK + CLI as the backend, providing a full-featured chat UI with session management, streaming responses, tool call visualization, and slash command support.
+A browser-based web interface for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Spawns the `claude` CLI in stream-json mode as the backend (no SDK dependency), providing a full-featured chat UI with session management, streaming responses, tool call visualization, and slash command support.
 
 ![Chat Interface](screenshots/chat.png)
 
@@ -8,7 +8,7 @@ A browser-based web interface for [Claude Code](https://docs.anthropic.com/en/do
 
 ### Chat with Streaming
 
-Messages are sent to the Claude Agent SDK via WebSocket and streamed back in real-time. As Claude generates a response, text appears incrementally — no waiting for the full reply.
+Messages are sent over WebSocket to the backend, which spawns the `claude` CLI and streams its output back in real-time. As Claude generates a response, text appears incrementally — no waiting for the full reply.
 
 - **Real-time streaming** via WebSocket — text chunks (`text_delta`) are appended to the message as they arrive
 - **Markdown rendering** with a self-contained, dependency-free renderer — headers, lists, tables, bold/italic, links, blockquotes, and inline code all render correctly (no external libraries, no build step, works fully offline)
@@ -34,9 +34,9 @@ Sessions are independent conversation threads. Each session maintains its own co
 
 - **Multiple sessions** — create, switch, and delete sessions from the sidebar
 - **Session rename** — double-click a session name in the sidebar to rename it inline (Enter to confirm, Esc to cancel). You can also use the pencil icon in the chat header.
-- **Session history persistence** — when you switch to a session, its full message history is loaded from the SDK (including text, thinking blocks, and tool calls). History survives page refreshes.
+- **Session history persistence** — when you switch to a session, its full message history is rebuilt from the CLI's on-disk transcript at `~/.claude/projects/<slug>/<sessionId>.jsonl` (including text, thinking blocks, and tool calls). History survives page refreshes and server restarts.
 - **Interrupt/stop** — click the "Stop" button (or press `Esc`) while Claude is responding to cancel the running query. The backend cancels the async task and sends an "Interrupted" result.
-- **SDK session mapping** — each UI session maps to an SDK session ID. The first message in a session triggers SDK session creation; subsequent messages resume the same SDK session for full context continuity.
+- **CLI session mapping** — each UI session maps to a `claude` CLI session ID. The first message fixes the session ID (`--session-id`); subsequent messages resume it (`-r`) for full context continuity.
 
 ### Slash Commands
 
@@ -168,22 +168,23 @@ Browser (HTML/JS/CSS)
     ▼
 FastAPI Backend (server.py)
     │
-    ├── Claude Agent SDK (query, sessions)
-    └── Claude CLI (claude -p) for slash commands
+    └── cli_bridge.py
+          ├── spawn `claude` CLI (stream-json) for chat
+          ├── `claude -p` for slash commands
+          └── read ~/.claude/projects/<slug>/*.jsonl for session list + history
 ```
 
-- **Backend**: `server.py` — FastAPI with WebSocket endpoint, REST API, CLI bridge
-- **Frontend**: `static/` — vanilla HTML/CSS/JS, no build step
-- **SDK**: `claude-agent-sdk` for chat sessions with streaming
-- **CLI**: `claude -p --output-format json` for slash commands
+- **Backend**: `server.py` — FastAPI with WebSocket endpoint + REST API
+- **CLI bridge**: `cli_bridge.py` — spawns `claude` in stream-json mode, parses NDJSON, rebuilds sessions/history from on-disk transcripts
+- **Frontend**: `static/` — vanilla HTML/CSS/JS, no build step, no external libraries
+- **No SDK**: there is no `claude-agent-sdk` dependency; the `claude` CLI must be installed and authenticated
 
 ### Data Flow
 
 ```
 User types message → app.js → WebSocket JSON → server.py
-  → claude_agent_sdk.query(prompt, options) → async generator
-  → StreamEvent/AssistantMessage/ResultMessage → _forward_message()
-  → WebSocket JSON → app.js → DOM rendering (self-contained markdown renderer + JSON arg highlighting)
+  → cli_bridge.ClaudeProcess.run(prompt) → spawn `claude` (stream-json) → NDJSON events
+  → _forward_event() → WebSocket JSON → app.js → DOM rendering (self-contained markdown renderer + JSON arg highlighting)
 ```
 
 ### Command Routing
@@ -195,7 +196,7 @@ Slash command entered
   ├─ /context, /cost, /usage, /compact, /heapdump, etc.
   │    → POST /api/cli-command → claude -p → JSON response → rendered
   └─ Unknown command
-       → Sent as regular message via WebSocket → Claude Agent SDK
+       → Sent as regular message via WebSocket → `claude` CLI
 ```
 
 ## API Endpoints
@@ -204,8 +205,8 @@ Slash command entered
 |--------|------|-------------|
 | `GET` | `/api/sessions` | List all sessions with metadata (name, created_at, summary) |
 | `POST` | `/api/sessions` | Create a new session (returns UUID) |
-| `DELETE` | `/api/sessions/{id}` | Delete a session and its SDK mapping |
-| `GET` | `/api/sessions/{id}/messages` | Get full session message history from SDK |
+| `DELETE` | `/api/sessions/{id}` | Delete a session (metadata + its jsonl transcript) |
+| `GET` | `/api/sessions/{id}/messages` | Get full session history (rebuilt from jsonl transcript) |
 | `POST` | `/api/sessions/{id}/rename` | Rename a session (stored in-memory) |
 | `POST` | `/api/sessions/{id}/interrupt` | Cancel a running query task |
 | `POST` | `/api/cli-command` | Execute a Claude Code CLI command (`claude -p`) |
@@ -237,14 +238,15 @@ Connect to `ws://localhost:8080/ws/{session_id}`. Send JSON messages:
 | `result` | `result, cost, turns, subtype, is_error` | Final message with cost/turns metadata |
 | `usage` | `input_tokens, output_tokens` | Token count update |
 | `system` | `subtype, data` | System event (init data: model, tools, commands, etc.) |
-| `session_ready` | `session_id, old_session_id` | SDK session ID assigned on first query |
+| `session_ready` | `session_id, old_session_id` | CLI session ID assigned on first turn |
 | `error` | `message` | Error message |
 
 ## Project Structure
 
 ```
-├── server.py           # FastAPI backend (WebSocket, REST API, CLI bridge)
-├── requirements.txt    # Python dependencies (fastapi, uvicorn, claude-agent-sdk)
+├── server.py           # FastAPI backend (WebSocket, REST API)
+├── cli_bridge.py       # Spawns `claude` CLI (stream-json); rebuilds sessions/history from jsonl
+├── requirements.txt    # Python dependencies (fastapi, uvicorn, websockets — no SDK)
 ├── start.sh            # Quick start script (install deps + start server)
 ├── CLAUDE.md           # Claude Code project instructions
 ├── static/
