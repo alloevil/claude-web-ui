@@ -11,8 +11,8 @@ A browser-based web interface for [Claude Code](https://docs.anthropic.com/en/do
 Messages are sent to the Claude Agent SDK via WebSocket and streamed back in real-time. As Claude generates a response, text appears incrementally — no waiting for the full reply.
 
 - **Real-time streaming** via WebSocket — text chunks (`text_delta`) are appended to the message as they arrive
-- **Markdown rendering** with [marked.js](https://marked.js.org/) — headers, lists, tables, bold/italic, links, and inline code all render correctly
-- **Syntax highlighting** with [highlight.js](https://highlightjs.org/) — code blocks are language-detected and highlighted with the GitHub Dark theme
+- **Markdown rendering** with a self-contained, dependency-free renderer — headers, lists, tables, bold/italic, links, blockquotes, and inline code all render correctly (no external libraries, no build step, works fully offline)
+- **Tool argument syntax highlighting** — tool-call inputs are pretty-printed as JSON with lightweight regex-based coloring (keys, strings, numbers, booleans, null)
 - **Code block copy buttons** — every `<pre>` block gets a "Copy" button in the top-right corner
 - **Extended thinking** — when Claude uses extended thinking, the thinking content appears in a collapsible "Thinking..." block above the response, open by default
 
@@ -136,7 +136,7 @@ The working directory determines where Claude Code reads/writes files and runs c
 
 ### Dark Theme
 
-The entire UI uses a dark theme built with CSS custom properties (`--bg`, `--surface`, `--text`, `--accent`, etc.). All components — sidebar, chat bubbles, tool blocks, code blocks, dialogs, and the status bar — are styled consistently. The highlight.js theme is `github-dark` to match.
+The entire UI uses a dark theme built with CSS custom properties (`--bg-primary`, `--bg-secondary`, `--text-primary`, `--accent`, etc.). All components — sidebar, chat bubbles, thinking blocks, tool blocks, code blocks, dialogs, and the status bar — are styled consistently. The front-end ships **zero external JS/CSS dependencies** (no CDN), so it loads instantly and works offline.
 
 ## Prerequisites
 
@@ -183,7 +183,7 @@ FastAPI Backend (server.py)
 User types message → app.js → WebSocket JSON → server.py
   → claude_agent_sdk.query(prompt, options) → async generator
   → StreamEvent/AssistantMessage/ResultMessage → _forward_message()
-  → WebSocket JSON → app.js → DOM rendering (markdown via marked.js, syntax via highlight.js)
+  → WebSocket JSON → app.js → DOM rendering (self-contained markdown renderer + JSON arg highlighting)
 ```
 
 ### Command Routing

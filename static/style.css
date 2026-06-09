@@ -499,128 +499,161 @@ html, body {
   display: block;
 }
 
-/* ─── Thinking blocks ────────────────────────────────────────────────── */
+/* ─── Thinking blocks (click-to-expand, gradient fade) ───────────────── */
 
 .thinking-block {
-  margin: 4px 0 6px;
-  border-left: 2px solid var(--text-muted);
-  padding-left: 10px;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.thinking-block summary {
-  font-size: 12px;
   color: var(--text-muted);
   font-style: italic;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--text-muted);
+  margin: 6px 0;
+  background: rgba(255, 255, 255, 0.02);
+  border-radius: 0 var(--radius) var(--radius) 0;
   cursor: pointer;
-  user-select: none;
-}
-
-.thinking-block summary:hover {
-  color: var(--text-secondary);
-}
-
-.thinking-content {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-style: italic;
-  padding: 4px 0;
+  max-height: 60px;
+  overflow: hidden;
+  transition: max-height 0.3s ease;
+  position: relative;
   white-space: pre-wrap;
 }
 
-/* ─── Tool calls (clean) ─────────────────────────────────────────────── */
+.thinking-block.expanded {
+  max-height: 5000px;
+}
+
+.thinking-block::before {
+  content: "💭 Thinking (click to expand)";
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.thinking-block::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  background: linear-gradient(transparent, var(--bg-secondary));
+  pointer-events: none;
+}
+
+.thinking-block.expanded::after {
+  display: none;
+}
+
+/* ─── Tool calls (icon · name · arg summary / JSON body / result) ─────── */
 
 .tool-call {
+  background: var(--tool-bg);
+  border: 1px solid var(--tool-border);
+  border-radius: var(--radius);
   margin: 6px 0;
-  border-left: 2px solid var(--accent);
-  padding-left: 10px;
+  overflow: hidden;
 }
 
-.tool-call-header {
+.tool-header {
+  padding: 8px 12px;
+  cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 4px 0;
-  user-select: none;
+  gap: 8px;
+  transition: background 0.15s;
+  min-width: 0;
 }
 
-.tool-call-header:hover {
-  color: var(--text-primary);
+.tool-header:hover {
+  background: rgba(124, 92, 252, 0.1);
 }
 
-.tool-call-icon {
+.tool-icon {
   font-size: 14px;
+  flex-shrink: 0;
 }
 
-.tool-call-text {
+.tool-name {
+  font-weight: 600;
+  color: #ffd43b;
+  font-family: var(--font);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.tool-args {
+  color: var(--text-secondary);
   font-family: var(--font);
   font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
 }
 
-.tool-call-header.open .tool-call-text {
-  color: var(--accent);
-}
-
-.tool-call-detail {
+.tool-body {
   display: none;
-  margin-top: 4px;
-  padding: 8px;
-  background: rgba(0, 0, 0, 0.3);
-  border-radius: var(--radius);
-  max-height: 200px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--tool-border);
+  font-family: var(--font);
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-height: 300px;
   overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
-.tool-call-detail.open {
+.tool-call.expanded .tool-body {
   display: block;
 }
 
-.tool-call-detail pre {
+.tool-result {
+  font-size: 12px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--tool-border);
   font-family: var(--font);
-  font-size: 11px;
-  color: var(--text-muted);
   white-space: pre-wrap;
-  word-break: break-all;
-  margin: 0;
 }
 
-/* Tool result (collapsible) */
-.tool-call-result-wrapper {
-  margin-top: 4px;
-}
+.tool-result.pending { color: var(--text-muted); }
+.tool-result.success { color: var(--success); }
+.tool-result.error { color: var(--error); }
 
-.tool-call-result-wrapper summary {
-  font-size: 11px;
-  color: var(--text-muted);
+.tool-result-toggle {
   cursor: pointer;
-  padding: 4px 0;
-  user-select: none;
-}
-
-.tool-call-result-wrapper summary:hover {
   color: var(--text-secondary);
-}
-
-.tool-call-result-wrapper.error summary {
-  color: var(--error);
-}
-
-.tool-call-result {
-  font-family: var(--font);
+  text-decoration: underline;
   font-size: 11px;
-  color: var(--text-muted);
-  padding: 6px 8px;
+}
+
+.tool-result-content {
+  display: none;
+  margin-top: 4px;
+  padding: 6px;
   background: rgba(0, 0, 0, 0.2);
-  border-radius: var(--radius);
-  max-height: 300px;
+  border-radius: 4px;
+  font-size: 11px;
+  max-height: 200px;
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-all;
 }
+
+.tool-result.expanded .tool-result-content {
+  display: block;
+}
+
+/* JSON syntax highlighting (used in tool body) */
+.json-key { color: #ffd43b; }
+.json-string { color: var(--success); }
+.json-number { color: #58a6ff; }
+.json-boolean { color: #d2a8ff; }
+.json-null { color: var(--text-muted); }
 
 /* ─── Loading indicator ──────────────────────────────────────────────── */
 
