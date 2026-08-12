@@ -1,5 +1,7 @@
 # Claude Code Web UI
 
+[![Release](https://img.shields.io/github/v/release/alloevil/claude-web-ui?logo=github&color=blue)](https://github.com/alloevil/claude-web-ui/releases/latest) [![License](https://img.shields.io/github/license/alloevil/claude-web-ui?color=green)](LICENSE)
+
 A browser-based web interface for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). Spawns the `claude` CLI in stream-json mode as the backend (no SDK dependency), providing a full-featured chat UI with session management, streaming responses, tool call visualization, and slash command support.
 
 ![Chat Interface](screenshots/chat.png)
