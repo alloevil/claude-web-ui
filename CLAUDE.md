@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A local web interface for Claude Code. The browser connects to a Python backend via WebSocket, which streams responses from the Claude Agent SDK. No build step — the frontend is vanilla HTML/CSS/JS served as static files.
+A local web interface for Claude Code. The browser connects to a Python backend via WebSocket, which spawns the `claude` CLI in stream-json mode and streams its output back. No SDK dependency. No build step — the frontend is vanilla HTML/CSS/JS served as static files.
 
 ## Commands
 
@@ -23,25 +23,28 @@ There is no test suite or linter configured.
 
 ## Architecture
 
-**Backend** (`server.py`) — A single FastAPI file that:
+**Backend** (`server.py`) — A FastAPI file that:
 - Serves the static frontend from `static/` (mounted at `/`)
 - Exposes REST endpoints under `/api/` for session CRUD, config, file browsing, and runtime status
-- Hosts a WebSocket endpoint at `/ws/{session_id}` that bridges the browser to the Claude Agent SDK
-- Stores session metadata in-memory (`sessions_meta` dict) — not persisted across restarts
-- Tracks active query tasks in `active_tasks` to support interrupt/cancel
+- Hosts a WebSocket endpoint at `/ws/{session_id}` that bridges the browser to the `claude` CLI via `cli_bridge.py`
+- Stores session metadata (user-given names) in-memory (`sessions_meta` dict); session content/history lives on disk in the CLI's transcripts
+- Tracks active query tasks (`active_tasks`) and CLI processes (`active_procs`) to support interrupt/cancel
 
-**Frontend** (`static/`) — Three files with no build pipeline:
+**CLI bridge** (`cli_bridge.py`):
+- `ClaudeProcess.run()` — spawns `claude -p --output-format stream-json --input-format stream-json [--session-id|-r] [--model] --dangerously-skip-permissions`, writes the user turn to stdin, yields parsed NDJSON event dicts, kills the child on finish/cancel
+- `list_session_files()` / `read_session_messages()` / `delete_session_file()` — rebuild session list and history from `~/.claude/projects/<slug>/<sessionId>.jsonl`, where `slug = re.sub(r'[^a-zA-Z0-9]', '-', abspath(cwd))`
+
+**Frontend** (`static/`) — Three files with no build pipeline and no external libraries:
 - `index.html` — Layout with sidebar (session list), main chat area, and CWD dialog
-- `app.js` — All frontend logic: WebSocket handling, message rendering, autocomplete (slash commands and @file mentions), session management, input history (localStorage)
+- `app.js` — All frontend logic: WebSocket handling, a self-contained markdown renderer + JSON arg highlighting, autocomplete (slash commands and @file mentions), session management, input history (localStorage)
 - `style.css` — Dark theme using CSS custom properties
 
 ## Data Flow
 
 ```
 User types message → app.js → WebSocket JSON → server.py
-  → claude_agent_sdk.query(prompt, options) → async generator
-  → StreamEvent/AssistantMessage/ResultMessage → _forward_message()
-  → WebSocket JSON → app.js → DOM rendering (markdown via marked.js, syntax via highlight.js)
+  → cli_bridge.ClaudeProcess.run(prompt) → spawn `claude` (stream-json) → NDJSON events
+  → _forward_event() → WebSocket JSON → app.js → DOM rendering (self-contained markdown renderer + JSON arg highlighting)
 ```
 
 ## WebSocket Message Types
@@ -53,19 +56,19 @@ Server-to-client messages that `app.js` handles:
 - `tool_result` — Tool output (rendered in collapsible block)
 - `result` — Final message with cost, turns, subtype
 - `usage` — Token count updates
-- `system` — Init data (model, tools, cwd, slash_commands from SDK)
-- `session_ready` — SDK session ID assignment
+- `system` — Init data (model, tools, cwd, slash_commands from the CLI `init` event)
+- `session_ready` — CLI session ID assignment
 - `error` — Error messages
 
 ## Session ID Mapping
 
-Sessions use a two-layer ID system: `sessions_meta` keys are UUIDs created by the REST API, but the SDK assigns its own session ID on first query. The mapping is stored in `sessions_meta[sid]["sdk_session_id"]`. History loading and session resume use the SDK ID.
+Sessions use a two-layer ID system: `sessions_meta` keys are UUIDs created by the REST API. On the first turn that UUID is passed to the CLI as `--session-id`, so the CLI session ID equals the UI UUID; the mapping is recorded in `sessions_meta[sid]["sdk_session_id"]` and later turns resume via `-r`. History loading and deletion locate the transcript `~/.claude/projects/<slug>/<session_id>.jsonl`.
 
 ## Key Implementation Details
 
-- The `claude-agent-sdk` package provides `query()`, `list_sessions()`, `get_session_messages()`, `delete_session()`, and message type classes (`AssistantMessage`, `StreamEvent`, etc.)
-- Permission mode is hardcoded to `"bypassPermissions"` in `_handle_chat()`
-- The default working directory (`config_cwd`) starts as `$HOME` and can be changed via the CWD dialog or `/api/config/cwd`
-- Slash commands are initially hardcoded in `app.js` but get replaced by SDK-reported commands on `system.init`
-- Tool call rendering uses `TOOL_DESCRIPTIONS` map in `app.js` to produce human-readable summaries for known tools (Read, Write, Edit, Bash, Glob, Grep, Agent, WebFetch, WebSearch, etc.)
-- Markdown rendering: `marked.js` with `highlight.js` for code blocks; copy buttons added dynamically after rendering
+- `cli_bridge.py` replaces the former `claude-agent-sdk`: `ClaudeProcess.run()` for streaming chat, and jsonl readers for `list_session_files()` / `read_session_messages()` / `delete_session_file()`
+- Permissions: the CLI is spawned with `--dangerously-skip-permissions` (equivalent to the old `bypassPermissions`)
+- The default working directory (`config_cwd`) starts as `$HOME` and can be changed via the CWD dialog or `/api/config/cwd`; it also selects which `~/.claude/projects/<slug>` folder sessions are listed from
+- Slash commands are initially hardcoded in `app.js` but get replaced by the CLI-reported commands on `system.init`
+- Tool call rendering uses `summarizeToolInput()` in `app.js` to produce a one-line argument summary; tool inputs are pretty-printed with regex JSON highlighting
+- Markdown rendering: a self-contained `renderMarkdown()` in `app.js` (no external libraries); copy buttons added dynamically after rendering

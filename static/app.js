@@ -28,18 +28,100 @@ let acItems = [];
 let acIndex = 0;
 let acMode = null; // "slash" | "file" | null
 
-// ─── Marked setup ──────────────────────────────────────────────────────
+// ─── Markdown + syntax rendering (self-contained, no external libs) ─────
+// Ported from codebench's MiMo eval UI: zero runtime dependencies, build-free.
+// renderMarkdown handles headings, lists, code fences, inline code, bold/italic,
+// links, blockquotes, hr and tables. JSON tool args get regex-based highlighting.
 
-marked.setOptions({
-  highlight: function(code, lang) {
-    if (lang && hljs.getLanguage(lang)) {
-      try { return hljs.highlight(code, { language: lang }).value; } catch (e) {}
+function escapeHtml(text) {
+  if (text == null) return "";
+  // Note: we deliberately do NOT escape double quotes. All output is injected as
+  // HTML *text content* (never into an attribute), where a literal " is safe — and
+  // leaving quotes intact lets highlightJson() match "string"/"key" tokens.
+  return String(text)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderMarkdown(src) {
+  if (!src) return "";
+  // Extract fenced code blocks first so their content isn't touched by other rules
+  const codeBlocks = [];
+  let s = src.replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const i = codeBlocks.length;
+    const langClass = lang ? ` class="language-${escapeHtml(lang)}"` : "";
+    codeBlocks.push(`<pre><code${langClass}>${escapeHtml(code.replace(/\n$/, ""))}</code></pre>`);
+    return ` CB${i} `;
+  });
+
+  s = escapeHtml(s);
+
+  const inline = (t) => t
+    .replace(/`([^`]+)`/g, (_, c) => `<code>${c}</code>`)
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+
+  const lines = s.split("\n");
+  const out = [];
+  let i = 0;
+  let listType = null; // 'ul' | 'ol'
+  const closeList = () => { if (listType) { out.push(`</${listType}>`); listType = null; } };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    let m = line.match(/^ CB(\d+) $/);
+    if (m) { closeList(); out.push(codeBlocks[+m[1]]); i++; continue; }
+    m = line.match(/^(#{1,3})\s+(.*)$/);
+    if (m) { closeList(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { closeList(); out.push("<hr>"); i++; continue; }
+    if (/^&gt;\s?/.test(line)) { closeList(); out.push(`<blockquote>${inline(line.replace(/^&gt;\s?/, ""))}</blockquote>`); i++; continue; }
+    if (/^\|.*\|/.test(line) && i + 1 < lines.length && /^\|[\s:|-]+\|/.test(lines[i + 1])) {
+      closeList();
+      const cells = (row) => row.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(line), rows = [];
+      i += 2;
+      while (i < lines.length && /^\|.*\|/.test(lines[i])) { rows.push(cells(lines[i])); i++; }
+      let tbl = "<table><thead><tr>" + head.map((h) => `<th>${inline(h)}</th>`).join("") + "</tr></thead><tbody>";
+      for (const r of rows) tbl += "<tr>" + r.map((c) => `<td>${inline(c)}</td>`).join("") + "</tr>";
+      out.push(tbl + "</tbody></table>");
+      continue;
     }
-    return hljs.highlightAuto(code).value;
-  },
-  breaks: true,
-  gfm: true,
-});
+    m = line.match(/^[-*+]\s+(.*)$/);
+    if (m) { if (listType !== "ul") { closeList(); out.push("<ul>"); listType = "ul"; } out.push(`<li>${inline(m[1])}</li>`); i++; continue; }
+    m = line.match(/^\d+\.\s+(.*)$/);
+    if (m) { if (listType !== "ol") { closeList(); out.push("<ol>"); listType = "ol"; } out.push(`<li>${inline(m[1])}</li>`); i++; continue; }
+    if (/^\s*$/.test(line)) { closeList(); i++; continue; }
+    closeList();
+    const para = [line];
+    i++;
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,3}\s|[-*+]\s|\d+\.\s|&gt;| CB|\||-{3,}|\*{3,})/.test(lines[i])) {
+      para.push(lines[i]); i++;
+    }
+    out.push(`<p>${inline(para.join("<br>"))}</p>`);
+  }
+  closeList();
+  return out.join("\n");
+}
+
+function formatJsonHtml(text) {
+  try {
+    const formatted = JSON.stringify(JSON.parse(text), null, 2);
+    return highlightJson(escapeHtml(formatted));
+  } catch { return escapeHtml(text); }
+}
+
+function highlightJson(escaped) {
+  return escaped.replace(
+    /("(?:\\.|[^"\\])*")\s*(:)?|(\b(?:true|false)\b)|(\bnull\b)|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+    (match, str, colon, bool, nil, num) => {
+      if (str) return colon ? `<span class="json-key">${str}</span>:` : `<span class="json-string">${str}</span>`;
+      if (bool) return `<span class="json-boolean">${bool}</span>`;
+      if (nil) return `<span class="json-null">${nil}</span>`;
+      if (num) return `<span class="json-number">${num}</span>`;
+      return match;
+    }
+  );
+}
 
 // ─── Init ──────────────────────────────────────────────────────────────
 
@@ -1160,7 +1242,7 @@ function appendText(text) {
     _renderRaf = requestAnimationFrame(() => {
       _renderRaf = null;
       if (currentTextEl) {
-        currentTextEl.innerHTML = marked.parse(currentTextEl._raw);
+        currentTextEl.innerHTML = renderMarkdown(currentTextEl._raw);
       }
     });
   }
@@ -1170,77 +1252,68 @@ function appendThinking(text) {
   if (!text || !text.trim()) return;
   ensureAssistantMessage();
   const bubble = currentAssistantEl.querySelector(".message-bubble");
+  bubble.style.display = "";
   let thinkEl = currentAssistantEl.querySelector(".thinking-block");
   if (!thinkEl) {
-    thinkEl = document.createElement("details");
+    thinkEl = document.createElement("div");
     thinkEl.className = "thinking-block";
-    thinkEl.open = true;
-    thinkEl.innerHTML = '<summary>Thinking...</summary><div class="thinking-content"></div>';
-    currentAssistantEl.insertBefore(thinkEl, bubble);
+    thinkEl.onclick = () => thinkEl.classList.toggle("expanded");
+    bubble.insertBefore(thinkEl, bubble.firstChild);
   }
-  thinkEl.querySelector(".thinking-content").textContent += text;
+  thinkEl.textContent += text;
 }
 
 function startToolBlock(toolId, name, input) {
   if (toolBlocks[toolId]) {
+    // Late-arriving full input — fill in the body if it was empty
     if (input) {
-      const detail = toolBlocks[toolId].block.querySelector(".tool-call-detail pre");
-      if (detail && !detail.textContent.trim()) {
-        detail.textContent = JSON.stringify(input, null, 2);
-      }
+      const body = toolBlocks[toolId].block.querySelector(".tool-body");
+      const args = toolBlocks[toolId].block.querySelector(".tool-args");
+      if (body && !body.textContent.trim()) body.innerHTML = formatJsonHtml(JSON.stringify(input, null, 2));
+      if (args && !args.textContent.trim()) args.textContent = summarizeToolInput(name, input);
     }
     return;
   }
 
   const bubble = getBubble();
+  bubble.style.display = "";
+  // A tool call ends the current text run; subsequent text starts a fresh block
+  currentTextEl = null;
   const el = createToolCallEl(name, input);
   el.dataset.toolId = toolId;
   bubble.appendChild(el);
   toolBlocks[toolId] = { block: el };
-  bubble.style.display = "";
 }
 
 function finishToolBlock(toolUseId, content, isError) {
   const tb = toolBlocks[toolUseId];
   if (!tb) return;
+  applyToolResult(tb.block, content, isError);
+}
 
+// Fill in a tool call's result row. Shared by live streaming (finishToolBlock)
+// and history replay (loadHistory).
+function applyToolResult(toolEl, content, isError) {
   const displayContent = typeof content === "string" ? content : JSON.stringify(content, null, 2);
   if (!displayContent) return;
 
-  const details = document.createElement("details");
-  details.className = "tool-call-result-wrapper" + (isError ? " error" : "");
-  const summary = document.createElement("summary");
-  summary.textContent = isError ? "Error (click to expand)" : "Result (click to expand)";
-  details.appendChild(summary);
+  const resultEl = toolEl.querySelector(".tool-result");
+  if (!resultEl) return;
 
-  const resultEl = document.createElement("div");
-  resultEl.className = "tool-call-result";
-  const truncated = displayContent.length > 2000 ? displayContent.slice(0, 2000) + "\n..." : displayContent;
-  resultEl.textContent = truncated;
-
-  // Copy button for full content
-  const copyBtn = document.createElement("button");
-  copyBtn.className = "copy-btn";
-  copyBtn.textContent = "Copy";
-  copyBtn.onclick = (e) => {
-    e.stopPropagation();
-    navigator.clipboard.writeText(displayContent);
-    copyBtn.textContent = "Copied!";
-    setTimeout(() => { copyBtn.textContent = "Copy"; }, 2000);
-  };
-  resultEl.style.position = "relative";
-  resultEl.appendChild(copyBtn);
-
-  details.appendChild(resultEl);
-  tb.block.appendChild(details);
+  resultEl.className = `tool-result ${isError ? "error" : "success"}`;
+  const preview = displayContent.length > 2000 ? displayContent.slice(0, 2000) + "\n..." : displayContent;
+  const lines = displayContent.split("\n").length;
+  const summary = isError ? "✗ Error" : `✓ Done · ${lines} lines · ${displayContent.length} chars`;
+  resultEl.innerHTML = `
+    <span>${summary}</span>
+    <span class="tool-result-toggle" onclick="this.parentElement.classList.toggle('expanded')"> · expand</span>
+    <div class="tool-result-content">${escapeHtml(preview)}</div>
+  `;
 }
 
 function finishResult(msg) {
   if (currentTextEl && currentTextEl._raw) {
-    currentTextEl.innerHTML = marked.parse(currentTextEl._raw);
-    currentTextEl.querySelectorAll("pre code").forEach((block) => {
-      hljs.highlightElement(block);
-    });
+    currentTextEl.innerHTML = renderMarkdown(currentTextEl._raw);
     addCopyButtons(currentAssistantEl);
   }
 
@@ -1348,61 +1421,42 @@ function addCopyButtons(container) {
 
 // ─── Tool call display ────────────────────────────────────────────────
 
-const TOOL_DESCRIPTIONS = {
-  Read: (input) => `Reading ${input.file_path || "file"}`,
-  Write: (input) => `Writing ${input.file_path || "file"}`,
-  Edit: (input) => `Editing ${input.file_path || "file"}`,
-  Bash: (input) => `Running: ${input.command || ""}`,
-  Glob: (input) => `Searching files: ${input.pattern || ""}`,
-  Grep: (input) => `Searching content: ${input.query || input.pattern || ""}`,
-  Agent: (input) => `Sub-agent: ${(input.prompt || "").slice(0, 80)}`,
-  WebFetch: (input) => `Fetching: ${input.url || ""}`,
-  WebSearch: (input) => `Searching: ${input.query || ""}`,
-  TodoRead: () => `Reading task list`,
-  TodoWrite: () => `Updating task list`,
-  NotebookEdit: (input) => `Editing notebook: ${input.notebook_path || ""}`,
-};
+// One-line argument summary shown next to the tool name in the header.
+function summarizeToolInput(name, input) {
+  if (!input) return "";
+  const oneLine = (s) => String(s || "").replace(/\s+/g, " ").trim();
+  const clip = (s, n) => { s = oneLine(s); return s.length > n ? s.slice(0, n) + "…" : s; };
+  const n = (name || "").toLowerCase();
+  if (n === "read" || n === "write" || n === "edit") return clip(input.file_path, 80);
+  if (n === "bash") return clip(input.command, 80);
+  if (n === "glob" || n === "grep") return clip(input.pattern || input.query, 80);
+  if (n === "agent") return clip(input.prompt, 80);
+  if (n === "webfetch") return clip(input.url, 80);
+  if (n === "websearch") return clip(input.query, 80);
+  return clip(JSON.stringify(input), 80);
+}
 
 function createToolCallEl(name, input) {
   const el = document.createElement("div");
   el.className = "tool-call";
 
-  const desc = TOOL_DESCRIPTIONS[name];
-  const summary = desc ? desc(input) : `Using ${name}`;
+  const argsStr = summarizeToolInput(name, input);
+  const icon = getToolIcon(name);
+  const bodyHtml = input ? formatJsonHtml(JSON.stringify(input, null, 2)) : "";
 
-  const header = document.createElement("div");
-  header.className = "tool-call-header";
-
-  const icon = document.createElement("span");
-  icon.className = "tool-call-icon";
-  icon.textContent = getToolIcon(name);
-
-  const text = document.createElement("span");
-  text.className = "tool-call-text";
-  text.textContent = summary;
-
-  header.appendChild(icon);
-  header.appendChild(text);
-
-  const detail = document.createElement("div");
-  detail.className = "tool-call-detail";
-  if (input) {
-    if (name === "Edit" && input.old_string !== undefined) {
-      detail.appendChild(createDiffView(input.old_string, input.new_string || ""));
-    } else {
-      const pre = document.createElement("pre");
-      pre.textContent = JSON.stringify(input, null, 2);
-      detail.appendChild(pre);
-    }
+  let bodyContent = bodyHtml;
+  if (name === "Edit" && input && input.old_string !== undefined) {
+    bodyContent = createDiffView(input.old_string, input.new_string || "").outerHTML;
   }
-
-  header.onclick = () => {
-    header.classList.toggle("open");
-    detail.classList.toggle("open");
-  };
-
-  el.appendChild(header);
-  el.appendChild(detail);
+  el.innerHTML = `
+    <div class="tool-header" onclick="this.parentElement.classList.toggle('expanded')">
+      <span class="tool-icon">${icon}</span>
+      <span class="tool-name">${escapeHtml(name)}</span>
+      <span class="tool-args">${escapeHtml(argsStr)}</span>
+    </div>
+    <div class="tool-body">${bodyContent}</div>
+    <div class="tool-result pending">⏳ running...</div>
+  `;
   return el;
 }
 
@@ -1454,7 +1508,11 @@ function getToolIcon(name) {
     TaskGet: "\u{1F50D}", LSP: "\u{1F4A1}", Skill: "\u{26A1}",
     Monitor: "\u{1F4E1}", CronCreate: "\u{23F0}",
   };
-  return icons[name] || "⚙️";
+  if (icons[name]) return icons[name];
+  // Match case-insensitively so lowercase tool names get icons too
+  const lower = (name || "").toLowerCase();
+  for (const k in icons) { if (k.toLowerCase() === lower) return icons[k]; }
+  return "⚙️";
 }
 
 // ─── Send ──────────────────────────────────────────────────────────────
@@ -1677,9 +1735,8 @@ function appendAssistantText(markdown) {
   bubble.className = "message-bubble";
   const div = document.createElement("div");
   div.className = "message-text";
-  div.innerHTML = marked.parse(markdown);
+  div.innerHTML = renderMarkdown(markdown);
   bubble.appendChild(div);
-  bubble.querySelectorAll("pre code").forEach(b => hljs.highlightElement(b));
   addCopyButtons(bubble);
   el.appendChild(bubble);
   $("#messages").appendChild(el);
@@ -1858,7 +1915,7 @@ function appendCliResult(cmd, text) {
   } else {
     const div = document.createElement("div");
     div.className = "message-text";
-    div.innerHTML = marked.parse(text);
+    div.innerHTML = renderMarkdown(text);
     bubble.appendChild(div);
   }
   addCopyButtons(bubble);
@@ -1894,36 +1951,39 @@ async function loadHistory(sessionId) {
         bubble.className = "message-bubble";
 
         let hasVisibleContent = false;
+        let lastToolEl = null; // for attaching the following tool_result (history has no ids)
         if (msg.blocks) {
           msg.blocks.forEach((block) => {
             if (block.type === "thinking") {
-              const thinkEl = document.createElement("details");
+              const thinkEl = document.createElement("div");
               thinkEl.className = "thinking-block";
-              thinkEl.open = true;
-              thinkEl.innerHTML = `<summary>Thinking...</summary><div class="thinking-content">${escapeHtml(block.text || "")}</div>`;
-              el.appendChild(thinkEl);
+              thinkEl.textContent = block.text || "";
+              thinkEl.onclick = () => thinkEl.classList.toggle("expanded");
+              bubble.insertBefore(thinkEl, bubble.firstChild);
+              hasVisibleContent = true;
             } else if (block.type === "text") {
               const div = document.createElement("div");
               div.className = "message-text";
-              div.innerHTML = marked.parse(block.text || "");
+              div.innerHTML = renderMarkdown(block.text || "");
               bubble.appendChild(div);
               hasVisibleContent = true;
             } else if (block.type === "tool_use") {
-              bubble.appendChild(createToolCallEl(block.name, block.input));
+              lastToolEl = createToolCallEl(block.name, block.input);
+              bubble.appendChild(lastToolEl);
               hasVisibleContent = true;
+            } else if (block.type === "tool_result" && lastToolEl) {
+              applyToolResult(lastToolEl, block.content, block.is_error);
+              lastToolEl = null;
             }
           });
         } else if (msg.content) {
           const div = document.createElement("div");
           div.className = "message-text";
-          div.innerHTML = marked.parse(msg.content);
+          div.innerHTML = renderMarkdown(msg.content);
           bubble.appendChild(div);
           hasVisibleContent = true;
         }
 
-        bubble.querySelectorAll("pre code").forEach((block) => {
-          hljs.highlightElement(block);
-        });
         addCopyButtons(bubble);
 
         if (!hasVisibleContent && !bubble.textContent.trim()) {
@@ -1946,12 +2006,4 @@ function autoResize() {
   const el = $("#input");
   el.style.height = "auto";
   el.style.height = Math.min(el.scrollHeight, 200) + "px";
-}
-
-function escapeHtml(text) {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
