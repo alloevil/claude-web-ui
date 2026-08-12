@@ -488,3 +488,10 @@ async def _forward_event(ws: WebSocket, event: dict, session_id: str):
 
 static_dir = Path(__file__).parent / "static"
 app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
+
+
+if __name__ == "__main__":
+    # `python3 server.py` used to exit silently with code 0; run uvicorn directly.
+    import uvicorn
+
+    uvicorn.run(app, host="0.0.0.0", port=8080)
