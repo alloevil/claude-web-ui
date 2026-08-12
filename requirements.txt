@@ -1,4 +1,5 @@
 fastapi>=0.100.0
 uvicorn>=0.23.0
 websockets>=11.0
-claude-agent-sdk>=0.2.0
+# No claude-agent-sdk: the backend spawns the `claude` CLI in stream-json mode
+# (see cli_bridge.py). The `claude` CLI must be installed and authenticated.
